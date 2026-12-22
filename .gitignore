@@ -1,0 +1,13 @@
+# Build output and local machine files
+build/
+app/build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*.apk
+*.aab
+*.zip
+# Signing keys stay off GitHub
+*.jks
+*.keystore

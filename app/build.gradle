@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' }
+
+// Optional built-in NextDNS API key, read from local.properties (not committed): nextdns.key=...
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+def nextdnsKey = (localProps.getProperty('nextdns.key') ?: '').trim()
+android {
+    namespace 'com.privacylock'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.privacylock'
+        minSdk 31
+        targetSdk 35
+        versionCode 46
+        versionName "5.7.15"
+        buildConfigField 'String', 'NEXTDNS_KEY', "\"${nextdnsKey}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'org.osmdroid:osmdroid-android:6.1.20'
+}
