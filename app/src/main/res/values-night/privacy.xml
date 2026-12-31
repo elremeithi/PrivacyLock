@@ -1,0 +1,18 @@
+<resources>
+    <color name="nav_text">#deeeef</color>
+    <color name="canvas">#0e181e</color>
+    <color name="panel">#19282f</color>
+    <color name="accent">#82e5ca</color>
+    <color name="highlight">#203f3d</color>
+    <color name="warning">#ffada3</color>
+    <style name="PrivacyTheme" parent="@android:style/Theme.Material">
+        <item name="android:colorPrimary">#124441</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:buttonStyle">@style/PrivacyButton</item>
+    </style>
+    <style name="PrivacyButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+</resources>

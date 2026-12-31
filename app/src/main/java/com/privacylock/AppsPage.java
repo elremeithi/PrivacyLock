@@ -54,20 +54,22 @@ final class AppsPage extends LinearLayout {
         setOrientation(VERTICAL);
         int pad = dp(16);
         setPadding(pad, dp(8), pad, 0);
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(VERTICAL);
         TextView title = new TextView(c);
         title.setText("App privacy choices");
         title.setTextSize(20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        addView(title);
+        header.addView(title);
 
         TextView help = new TextView(c);
-        help.setText("Tap to cycle Ask → Allow → Block. Ask follows your rules and prompts when blocked. Allow and Block apply while the relevant feature is on. Android app permissions are separate.");
+        help.setText("Choose a sensor to change its rule. Ask follows your settings. Android permissions still apply.");
         help.setPadding(0, dp(5), 0, dp(5));
-        addView(help);
+        header.addView(help);
 
         EditText query = new EditText(c);
         query.setSingleLine(true);
-        query.setHint("Search installed apps");
+        query.setHint("Search by app or package");
         query.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         query.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -77,7 +79,7 @@ final class AppsPage extends LinearLayout {
             }
             public void afterTextChanged(Editable e) {}
         });
-        addView(query);
+        header.addView(query);
         android.widget.RadioGroup filters = new android.widget.RadioGroup(c);
         filters.setOrientation(HORIZONTAL);
         String[] filterNames = {"All", "User", "System"};
@@ -94,7 +96,7 @@ final class AppsPage extends LinearLayout {
             filters.addView(option, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
             if (i == 0) option.setChecked(true);
         }
-        addView(filters);
+        header.addView(filters);
         LinearLayout selection = new LinearLayout(c);
         Button selectAll = new Button(c);
         selectAll.setAllCaps(false);
@@ -110,7 +112,7 @@ final class AppsPage extends LinearLayout {
         });
         Button selectNone = new Button(c);
         selectNone.setAllCaps(false);
-        selectNone.setText("Select none");
+        selectNone.setText("Clear");
         selectNone.setMinWidth(0);
         selectNone.setMinimumWidth(0);
         selectNone.setPadding(0, 0, 0, 0);
@@ -128,18 +130,20 @@ final class AppsPage extends LinearLayout {
         selection.addView(selectAll, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         selection.addView(selectNone, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         selection.addView(applySelected, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        addView(selection);
         count = new TextView(c);
         count.setPadding(0, dp(3), 0, dp(3));
         count.setText("Loading apps…");
         applySelected.setText("Apply (0)");
         applySelected.setEnabled(false);
-        addView(count);
+        header.addView(count);
         ListView list = new ListView(c);
+        list.addHeaderView(header, null, false);
         list.setAdapter(adapter);
-        list.setDividerHeight(dp(1));
+        list.setDivider(null);
+        list.setDividerHeight(dp(10));
         list.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         addView(list, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+        addView(selection);
     }
 
     void load() {
@@ -227,7 +231,7 @@ final class AppsPage extends LinearLayout {
             App app = shown.get(pos);
             LinearLayout card = new LinearLayout(getContext());
             card.setOrientation(VERTICAL);
-            card.setPadding(0, dp(8), 0, dp(8));
+            Ui.surface(card, R.color.panel, 10);
             LinearLayout heading = new LinearLayout(getContext());
             heading.setGravity(Gravity.CENTER_VERTICAL);
             android.widget.CheckBox select = new android.widget.CheckBox(getContext());
@@ -268,7 +272,7 @@ final class AppsPage extends LinearLayout {
                 choice.setMinimumWidth(0);
                 choice.setMinHeight(dp(48));
                 choice.setPadding(dp(1), dp(3), dp(1), dp(3));
-                choice.setTextSize(12);
+                choice.setTextSize(14);
                 Runnable update = () -> {
                     int state = MicPrompt.choice(prefs, sensor, app.pkg);
                     choice.setText(SENSORS[sensor] + "\n" + CHOICES[state]);
@@ -284,8 +288,15 @@ final class AppsPage extends LinearLayout {
                 update.run();
                 choice.setOnClickListener(v -> {
                     int state = MicPrompt.choice(prefs, sensor, app.pkg);
-                    MicPrompt.setChoice(prefs, sensor, app.pkg, (state + 1) % CHOICES.length);
-                    update.run();
+                    new android.app.AlertDialog.Builder(getContext())
+                            .setTitle(app.label + " · " + SENSORS[sensor])
+                            .setSingleChoiceItems(CHOICES, state, (dialog, which) -> {
+                                MicPrompt.setChoice(prefs, sensor, app.pkg, which);
+                                update.run();
+                                dialog.dismiss();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
                 });
                 LayoutParams lp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
                 if (i > 0) lp.leftMargin = dp(5);

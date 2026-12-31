@@ -7,8 +7,6 @@ import android.service.quicksettings.TileService;
 
 /** Quick Settings tile: turns fake location on/off. */
 public class FakeTile extends TileService {
-    private static final String[] SHORT = {"Fixed point", "Random nearby", "Random city"};
-
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (p, key) -> {
         if ("tile_fake_active".equals(key) || FakeLocation.P_ENABLED.equals(key)
                 || FakeLocation.P_MODE.equals(key)) update();
@@ -43,7 +41,7 @@ public class FakeTile extends TileService {
         int m = p.getInt(FakeLocation.P_MODE, 0);
         t.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_fakeloc));
         t.setLabel("Fake location");
-        t.setSubtitle(on ? SHORT[Math.max(0, Math.min(2, m))] : (enabled ? "Waiting for fake location" : "Off"));
+        t.setSubtitle(on ? FakeLocation.MODES[m >= 0 && m < FakeLocation.MODES.length ? m : 0] : (enabled ? "Waiting for fake location" : "Off"));
         t.setState(on ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         t.updateTile();
     }

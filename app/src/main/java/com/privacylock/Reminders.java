@@ -24,13 +24,7 @@ final class Reminders {
         if (open == null) open = new Intent(c, MainActivity.class);
         post(c, 10, "shizuku",
                 running ? "Privacy Lock isn't allowed to use Shizuku" : "Shizuku isn't running",
-                running ? "Open Privacy Lock → Status → Grant" : "Start Shizuku so Privacy Lock can switch location, camera, mic and DNS", open);
-    }
-
-    /** GrapheneOS Network permission off. */
-    static void network(Context c) {
-        post(c, 11, "network", "Privacy Lock needs the Network permission",
-                "Tap → Permissions → Network → Allow. Needed for NextDNS domains in the log.", appSettings(c));
+                running ? "Open Privacy Lock → Status → Grant" : "Start Shizuku so Privacy Lock can switch location, camera and mic", open);
     }
 
     /** Allowed apps set up but no usage access. */
@@ -44,7 +38,7 @@ final class Reminders {
     static void batteryIfNeeded(Context c) {
         if (c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName())) return;
         post(c, 13, "battery", "Set Privacy Lock's battery to Unrestricted",
-                "Otherwise Android may stop it and locks or network changes get missed. Tap → Battery → Unrestricted.", appSettings(c));
+                "Otherwise Android may stop it and sensor rules get missed. Tap → Battery → Unrestricted.", appSettings(c));
     }
 
     static Intent appSettings(Context c) {

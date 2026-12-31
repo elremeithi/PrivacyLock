@@ -11,7 +11,7 @@ import android.os.SystemClock;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.Random;
-import java.util.Set;
+
 
 /**
  * Fake (mock) location. Android's mock location is the same for every app, so per-app control works by
@@ -23,29 +23,24 @@ import java.util.Set;
 final class FakeLocation {
     static final String P_ENABLED = "fake_enabled";
     static final String P_LAT = "fake_lat", P_LON = "fake_lon";
-    static final String P_MODE = "fake_mode";          // 0 fixed, 1 random near point, 2 random city
+    static final String P_MODE = "fake_mode";
+    static final String P_INTERVAL = "fake_interval_ms";
     static final String P_RADIUS_KM = "fake_radius_km";
     static final String P_WHO = "fake_who";            // 0 everyone except listed, 1 only listed
     static final String P_APPS = "fake_apps";
     static final String P_LAST = "fake_last_log";
-    static final String[] MODES = {"Fixed point (chosen on the map)", "Random near the point", "Random city in the world"};
+    static final String[] MODES = {"Fixed point", "Random nearby", "Random city", "Random worldwide"};
     static final String[] WHO = {"Everyone gets fake, listed apps get real", "Only listed apps get fake, others real"};
 
     private static final String[] PROVIDERS = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER};
-    private static final double[][] CITIES = {
-            {25.2048, 55.2708}, {24.4539, 54.3773}, {51.5072, -0.1276}, {48.8566, 2.3522}, {52.5200, 13.4050}, {41.9028, 12.4964},
-            {40.4168, -3.7038}, {59.3293, 18.0686}, {55.7558, 37.6173}, {41.0082, 28.9784}, {30.0444, 31.2357}, {-1.2921, 36.8219},
-            {6.5244, 3.3792}, {-33.9249, 18.4241}, {19.0760, 72.8777}, {28.6139, 77.2090}, {13.7563, 100.5018}, {1.3521, 103.8198},
-            {35.6762, 139.6503}, {37.5665, 126.9780}, {31.2304, 121.4737}, {22.3193, 114.1694}, {-33.8688, 151.2093}, {-37.8136, 144.9631},
-            {-36.8485, 174.7633}, {40.7128, -74.0060}, {34.0522, -118.2437}, {41.8781, -87.6298}, {43.6532, -79.3832}, {49.2827, -123.1207},
-            {19.4326, -99.1332}, {-23.5505, -46.6333}, {-34.6037, -58.3816}, {-12.0464, -77.0428}, {4.7110, -74.0721}, {64.1466, -21.9426},
-            {60.1699, 24.9384}, {50.0755, 14.4378}, {47.4979, 19.0402}, {38.7223, -9.1393}};
-
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     static volatile boolean delivering;
-    private boolean active;           // mock providers are installed and being fed
-    private double lat, lon;
+    private volatile boolean active;           // mock providers are installed and being fed
+    private LocationPlan plan;
+    // Main-thread snapshot for the GPS page. Never persist each rotation.
+    static String current;
+    static long nextChange;
     private final Random rnd = new Random();
 
     FakeLocation(Context c) { ctx = c.getApplicationContext(); }
@@ -87,12 +82,37 @@ final class FakeLocation {
     }
 
     /** Re-evaluates without a foreground change (settings changed). */
-    void refresh(String pkg) { if (active) stop(""); onForeground(pkg); }
+    void refresh(String pkg) {
+        if (!wantsFake(ctx, prefs(), pkg)) { stop("app rule or setting"); return; }
+        if (!active) { start(pkg); return; }
+        configure();
+        publish();
+    }
+
+    void shuffle() {
+        if (!active) return;
+        plan.shuffle(SystemClock.elapsedRealtime());
+        publish();
+    }
+
+    private void publish() {
+        main.removeCallbacks(feed);
+        feed.run();
+    }
+
+    private void configure() {
+        SharedPreferences p = prefs();
+        plan.configure(p.getInt(P_MODE, 0),
+                Double.longBitsToDouble(p.getLong(P_LAT, Double.doubleToLongBits(25.2048))),
+                Double.longBitsToDouble(p.getLong(P_LON, Double.doubleToLongBits(55.2708))),
+                p.getFloat(P_RADIUS_KM, 5f), p.getLong(P_INTERVAL, 0), SystemClock.elapsedRealtime());
+    }
 
     private void start(String pkg) {
         if (active) return;
         LocationManager lm = ctx.getSystemService(LocationManager.class);
-        pickPoint();
+        plan = new LocationPlan(rnd);
+        configure();
         int ok = 0;
         StringBuilder err = new StringBuilder();
         for (String prov : PROVIDERS) {
@@ -117,14 +137,17 @@ final class FakeLocation {
             return;
         }
         active = true;
-        main.post(feed);
-        log("✓ Fake location on: " + fmt(lat, lon) + (pkg == null ? "" : " (in front: " + AllowList.label(ctx, pkg) + ")"));
+        publish();
+        log("Mock session started" + (pkg == null ? "" : " (in front: " + AllowList.label(ctx, pkg) + ")"));
     }
 
     void stop(String why) {
         setDelivering(false);
         if (!active) return;
         active = false;
+        current = null;
+        nextChange = 0;
+        plan = null;
         main.removeCallbacks(feed);
         LocationManager lm = ctx.getSystemService(LocationManager.class);
         for (String prov : PROVIDERS) try { lm.removeTestProvider(prov); } catch (Exception ignored) {}
@@ -133,42 +156,20 @@ final class FakeLocation {
 
     boolean isActive() { return active; }
 
-    /** Chooses the point for this session according to the mode. */
-    private void pickPoint() {
-        SharedPreferences p = prefs();
-        double bLat = Double.longBitsToDouble(p.getLong(P_LAT, Double.doubleToLongBits(25.2048)));
-        double bLon = Double.longBitsToDouble(p.getLong(P_LON, Double.doubleToLongBits(55.2708)));
-        switch (p.getInt(P_MODE, 0)) {
-            case 1: {
-                double r = p.getFloat(P_RADIUS_KM, 5f) * Math.sqrt(rnd.nextDouble());
-                double a = rnd.nextDouble() * 2 * Math.PI;
-                lat = bLat + (r / 111.32) * Math.cos(a);
-                lon = bLon + (r / (111.32 * Math.cos(Math.toRadians(bLat)))) * Math.sin(a);
-                break;
-            }
-            case 2: {
-                double[] c = CITIES[rnd.nextInt(CITIES.length)];
-                lat = c[0] + (rnd.nextDouble() - 0.5) * 0.04;
-                lon = c[1] + (rnd.nextDouble() - 0.5) * 0.04;
-                break;
-            }
-            default: lat = bLat; lon = bLon;
-        }
-    }
-
-    /** Feeds the fake position every second, with tiny jitter so it looks like a real fix. */
+    // Feed every provider the same point until the next scheduled change.
     private final Runnable feed = new Runnable() {
         @Override public void run() {
             if (!active) return;
             LocationManager lm = ctx.getSystemService(LocationManager.class);
+            plan.advance(SystemClock.elapsedRealtime());
             boolean delivered = false;
             for (String prov : PROVIDERS) {
                 try {
                     Location l = new Location(prov);
-                    l.setLatitude(lat + (rnd.nextDouble() - 0.5) * 0.00002);
-                    l.setLongitude(lon + (rnd.nextDouble() - 0.5) * 0.00002);
-                    l.setAltitude(20 + rnd.nextDouble() * 5);
-                    l.setAccuracy(3f + rnd.nextFloat() * 4f);
+                    l.setLatitude(plan.lat);
+                    l.setLongitude(plan.lon);
+                    l.setAltitude(20);
+                    l.setAccuracy(5f);
                     l.setSpeed(0f);
                     l.setBearing(0f);
                     l.setTime(System.currentTimeMillis());
@@ -178,7 +179,10 @@ final class FakeLocation {
                 } catch (Exception ignored) {}
             }
             setDelivering(delivered);
-            main.postDelayed(this, 1000);
+            current = delivered ? fmt(plan.lat, plan.lon) : "No mock provider accepted the point";
+            nextChange = plan.next;
+            long delay = plan.next == 0 ? 1000 : Math.min(1000, plan.next - SystemClock.elapsedRealtime());
+            main.postDelayed(this, Math.max(1, delay));
         }
     };
 

@@ -17,8 +17,8 @@ import org.json.JSONObject;
 final class Backup {
     private Backup() {}
 
-    private static final String[] SKIP_PREFIX = {"we_off_", "vb_mic_on", "vb_cam_on", "vb_ops", "mc_saved_", "ads_last_",
-            "last_log", "fake_last_log", "net_reminder_ts", "nextdns_last_ts", "nextdns_status", "nextdns_seen_host", "remind_", "tab2"};
+    private static final String[] SKIP_PREFIX = {"we_off_", "vb_mic_on", "vb_cam_on", "vb_ops", "mc_saved_", "ads_", "netlog_", "nextdns_",
+            "last_log", "fake_last_log", "net_reminder_ts", "remind_", "tab2"};
 
     private static boolean skip(String k) {
         for (String s : SKIP_PREFIX) if (k.startsWith(s)) return true;
@@ -76,6 +76,7 @@ final class Backup {
             }
             JSONObject root = new JSONObject(buf.toString("UTF-8"));
             if (!"com.privacylock".equals(root.optString("app"))) return "✗ That file isn't a Privacy Lock backup";
+            if (root.optInt("format", -1) != 1) return "✗ Unsupported backup version";
             JSONObject items = root.getJSONObject("settings");
             SharedPreferences p = Actions.prefs(c);
             SharedPreferences.Editor ed = p.edit();
@@ -103,7 +104,8 @@ final class Backup {
                 }
                 n++;
             }
-            ed.commit();
+            if (n == 0) return "✗ No supported settings in this backup";
+            if (!ed.commit()) return "✗ Could not save restored settings";
             WatchService.sync(c);
             VbWidget.updateAll(c);
             return "✓ Restored " + n + " settings";

@@ -11,9 +11,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.IBinder;
@@ -21,14 +18,11 @@ import android.os.Looper;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Foreground service: screen lock/unlock (Privacy Lock) and network changes (Ad blocking). */
+/** Foreground service: screen lock/unlock (Privacy Lock) and foreground sensor rules. */
 public class WatchService extends Service {
     private static final String CH = "watch";
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private ConnectivityManager cm;
-    private boolean netRegistered;
-    private ConnLogger connLogger;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -36,12 +30,10 @@ public class WatchService extends Service {
             SharedPreferences p = Actions.prefs(app);
             if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
                 startPolling();
-                if (connLogger != null) connLogger.setScreenOn(true);
                 return;
             }
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 stopPolling(); lastFg = null; MicPrompt.close();
-                if (connLogger != null) connLogger.setScreenOn(false);
             }
             if (!p.getBoolean(Actions.P_ENABLED, false)) return;
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
@@ -54,37 +46,14 @@ public class WatchService extends Service {
         }
     };
 
-    // Network changes come in bursts; wait for things to settle before checking.
-    // Own thread, so ad rules never wait behind other Shizuku work.
-    private final ExecutorService adsExec = Executors.newSingleThreadExecutor();
-    private int adsRetries;
-    private final Runnable applyAds = () -> adsExec.execute(() -> {
-        String r = AdRules.apply(getApplicationContext(), false);
-        if (AdRules.RETRY.equals(r) && adsRetries++ < 30) main.postDelayed(this.applyAdsRef(), 700);
-    });
-    private Runnable applyAdsRef() { return applyAds; }
-    // Safety net: re-check the network every minute in case a change was missed.
-    private final Runnable adsWatchdog = new Runnable() {
-        @Override public void run() {
-            if (Actions.prefs(WatchService.this).getBoolean(AdRules.P_ENABLED, false))
-                adsExec.execute(() -> AdRules.apply(getApplicationContext(), false));
-            main.postDelayed(this, 30_000);
-        }
-    };
-
-    // Watch Wi-Fi and mobile networks directly (not just the "default" network): with a VPN such as the
-    // NextDNS app the default network stays the VPN, so Wi-Fi changes underneath were never seen.
-    private ConnectivityManager.NetworkCallback watchCb() {
-        return new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network n) { schedule(); }
-            @Override public void onLost(Network n) { schedule(); }
-        };
-    }
-    private final ConnectivityManager.NetworkCallback wifiCb = watchCb(), cellCb = watchCb();
 
     // ---- Allowed apps: watch which app is in front while the screen is on ----
-    private String lastFg;
+    private volatile String lastFg;
     private FakeLocation fake;
+    private boolean destroyed;
+    private final Runnable refreshFake = () -> {
+        if (!destroyed && fake != null) fake.refresh(lastFg);
+    };
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
@@ -111,12 +80,12 @@ public class WatchService extends Service {
                     if (blockWanted) BlockList.onForeground(app, fg);
                     MicPrompt.foreground(app, fg, () -> {
                         exec.execute(() -> BlockList.onForeground(app, lastFg));
-                        main.post(() -> { if (fake != null) fake.refresh(lastFg); });
+                        main.post(refreshFake);
                     });
                     if (allowWanted) AllowList.onForeground(app, fg);
-                    if (fakeWanted) main.post(() -> fake.onForeground(fg));
+                    if (fakeWanted) main.post(() -> { if (!destroyed) fake.onForeground(fg); });
                 } else if (fakeWanted && fake != null && !fake.isActive() && lastFg == null) {
-                    main.post(() -> fake.onForeground(null));
+                    main.post(() -> { if (!destroyed && lastFg == null) fake.onForeground(null); });
                 }
             });
             main.postDelayed(this, 400); // quick, so an allowed app gets the mic almost at once
@@ -142,9 +111,12 @@ public class WatchService extends Service {
             String fg = lastFg;
             exec.execute(() -> BlockList.onForeground(getApplicationContext(), fg));
         }
-        
-        if (key != null && (BlockList.P_ON.equals(key) || key.startsWith("fake_") || key.startsWith(MicPrompt.PREFIX) || key.equals(BlockList.P_LOC) || key.equals(BlockList.MODE_KEYS[2])) && !key.equals(FakeLocation.P_LAST) && fake != null)
-            main.post(() -> fake.refresh(lastFg));
+        if (key != null && !FakeLocation.P_LAST.equals(key)
+                && (BlockList.P_ON.equals(key) || key.startsWith("fake_")
+                || key.equals(BlockList.P_LOC) || key.equals(BlockList.MODE_KEYS[2]))) {
+            main.removeCallbacks(refreshFake);
+            main.post(refreshFake);
+        }
     };
 
     // ---- Calls: ringing / in a call (phone or app calls) turns the mic on ----
@@ -181,17 +153,10 @@ public class WatchService extends Service {
     private void startPolling() { main.removeCallbacks(poll); main.post(poll); }
     private void stopPolling() { main.removeCallbacks(poll); }
 
-    private void schedule() {
-        if (!Actions.prefs(this).getBoolean(AdRules.P_ENABLED, false)) return;
-        main.removeCallbacks(applyAds);
-        adsRetries = 0;
-        main.postDelayed(applyAds, 300); // tiny settle delay only: switch right away
-    }
-
     static boolean anyEnabled(Context c) {
         SharedPreferences p = Actions.prefs(c);
-        return p.getBoolean(Actions.P_ENABLED, false) || p.getBoolean(AdRules.P_ENABLED, false)
-                || p.getBoolean(ConnLogger.P_ENABLED, false) || p.getBoolean(FakeLocation.P_ENABLED, false)
+        return p.getBoolean(Actions.P_ENABLED, false)
+                || p.getBoolean(FakeLocation.P_ENABLED, false)
                 || BlockList.any(p);
     }
 
@@ -217,7 +182,7 @@ public class WatchService extends Service {
         Notification n = new Notification.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_stat_shield)
                 .setContentTitle("Privacy Lock is active")
-                .setContentText("Watching screen lock, network changes and connections")
+                .setContentText("Monitoring lock and sensor rules")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
@@ -238,57 +203,28 @@ public class WatchService extends Service {
         modeListener = this::onAudioMode;
         try { audio.addOnModeChangedListener(getMainExecutor(), modeListener); } catch (RuntimeException ignored) {}
 
-        cm = getSystemService(ConnectivityManager.class);
-        try {
-            cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCb);
-            cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build(), cellCb);
-            netRegistered = true;
-            main.postDelayed(adsWatchdog, 60_000);
-        } catch (RuntimeException e) {
-            Actions.prefs(this).edit().putString(AdRules.P_LAST, "✗ Can't watch network changes: " + e).apply();
-        }
     }
 
-    /** Starts or stops the connection logger to match its switch. */
-    private void syncLogger() {
-        boolean want = Actions.prefs(this).getBoolean(ConnLogger.P_ENABLED, false);
-        if (want && connLogger == null) {
-            connLogger = new ConnLogger(this);
-            connLogger.setScreenOn(getSystemService(android.os.PowerManager.class).isInteractive());
-            connLogger.start();
-        } else if (!want && connLogger != null) {
-            connLogger.stop();
-            connLogger = null;
-        }
-    }
+    static final String SHUFFLE = "com.privacylock.SHUFFLE";
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (!anyEnabled(this)) { stopSelf(); return START_NOT_STICKY; }
-        syncLogger();
+        if (intent != null && SHUFFLE.equals(intent.getAction())) fake.shuffle();
         Reminders.batteryIfNeeded(this);
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
+        main.removeCallbacks(refreshFake);
         running = false;
         unregisterReceiver(screen);
-        if (netRegistered) {
-            try { cm.unregisterNetworkCallback(wifiCb); } catch (RuntimeException ignored) {}
-            try { cm.unregisterNetworkCallback(cellCb); } catch (RuntimeException ignored) {}
-        }
-        main.removeCallbacks(adsWatchdog);
         main.removeCallbacks(updatePrivacyChoices);
-        main.removeCallbacks(applyAds);
-        adsExec.shutdownNow();
-        main.removeCallbacks(applyAds);
         stopPolling();
         Actions.prefs(this).unregisterOnSharedPreferenceChangeListener(fakePrefs);
         MicPrompt.close();
         if (fake != null) fake.stop("service stopped");
         if (audio != null && modeListener != null) try { audio.removeOnModeChangedListener(modeListener); } catch (RuntimeException ignored) {}
-        if (connLogger != null) connLogger.stop();
         exec.shutdown();
         super.onDestroy();
     }

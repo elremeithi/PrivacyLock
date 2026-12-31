@@ -9,8 +9,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.view.WindowInsets;
@@ -20,8 +18,6 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
@@ -30,30 +26,21 @@ import android.widget.Toast;
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
-    private TextView adsNow;
-    private final Runnable adsNowTick = new Runnable() {
-        @Override public void run() {
-            if (adsPage != null && adsPage.getVisibility() == View.VISIBLE) new Thread(() -> {
-                String t = AdRules.describeNow(getApplicationContext());
-                runOnUiThread(() -> { if (adsNow != null) adsNow.setText(t); });
-            }).start();
-            adsNow.postDelayed(this, 2000);
-        }
-    };
-    private TextView status, lockLast, adsLast;
+    // Keep the saved IDs of surviving pages across upgrades.
+    private static final int[] PAGE_IDS = {0, 1, 4, 5};
+    private final Button[] nav = new Button[PAGE_IDS.length];
+    private View[] pages;
+    private TextView status, lockLast;
     private SharedPreferences prefs;
-    private ScrollView lockPage, adsPage;
-    private Button tabStatus, tabLock, tabAds, tabLog, tabGps, tabApps;
     private AppsPage appsPage;
     private ScrollView gpsPage;
     private StatusPage statusPage;
-    private LogPage logPage;
     private int pad;
 
     private final Shizuku.OnRequestPermissionResultListener permListener = (code, res) -> runOnUiThread(() -> { refresh(); statusPage.refresh(); });
     private final Shizuku.OnBinderReceivedListener binderListener = () -> runOnUiThread(() -> { refresh(); statusPage.refresh(); });
-    private final SharedPreferences.OnSharedPreferenceChangeListener logListener = (sp, key) -> {
-        if (Actions.P_LAST.equals(key) || AdRules.P_LAST.equals(key) || FakeLocation.P_LAST.equals(key)) runOnUiThread(this::refresh);
+    private final SharedPreferences.OnSharedPreferenceChangeListener stateListener = (sp, key) -> {
+        if (Actions.P_LAST.equals(key) || FakeLocation.P_LAST.equals(key)) runOnUiThread(this::refresh);
         if (key != null && key.startsWith("block_mode_")) WatchService.sync(this);
     };
 
@@ -61,7 +48,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = Actions.prefs(this);
-        NextDns.ensureDefaults(this);
         pad = dp(16);
 
         LinearLayout outer = new LinearLayout(this);
@@ -73,95 +59,74 @@ public class MainActivity extends Activity {
         });
         setContentView(outer);
 
-        // Shared header: one-line summary of the Status checks (tap to open them)
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(pad, pad / 2, pad, 0);
-        status = new TextView(this);
-        status.setTextSize(15);
+        status = new Button(this);
+        status.setText("Checking setup…");
+        status.setTextColor(getColor(R.color.accent));
         status.setOnClickListener(v -> showTab(0));
-        top.addView(status);
-        outer.addView(top);
-
-        // Tabs
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(dp(8), dp(4), dp(8), dp(4));
-        tabStatus = new Button(this);
-        tabStatus.setText("Status");
-        tabs.addView(tabStatus, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        tabLock = new Button(this);
-        tabLock.setText("Lock");
-        tabAds = new Button(this);
-        tabAds.setText("Ads");
-        tabs.addView(tabLock, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        tabs.addView(tabAds, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        tabLog = new Button(this);
-        tabLog.setText("Log");
-        tabs.addView(tabLog, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        tabGps = new Button(this);
-        tabGps.setText("GPS");
-        tabs.addView(tabGps, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        tabApps = new Button(this);
-        tabApps.setText("Apps");
-        tabs.addView(tabApps, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        for (Button tb : new Button[]{tabStatus, tabLock, tabAds, tabLog, tabGps, tabApps}) {
-            tb.setAllCaps(false);
-            tb.setPadding(0, tb.getPaddingTop(), 0, tb.getPaddingBottom());
-            tb.setMinWidth(0);
-            tb.setMinimumWidth(0);
-        }
+        outer.addView(status);
 
         statusPage = new StatusPage(this);
         statusPage.setOnShowStatus(() -> showTab(0));
-        statusPage.setOnSummary(sum -> status.setText(sum + (prefs.getInt("tab2", 0) == 0 ? "" : "  ›")));
-        outer.addView(statusPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        lockPage = page(buildLockPage());
-        adsPage = page(buildAdsPage());
-        outer.addView(lockPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        outer.addView(adsPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        logPage = new LogPage(this);
-        outer.addView(logPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        gpsPage = page(buildGpsPage());
-        outer.addView(gpsPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+        statusPage.setOnSummary(sum -> status.setText(sum + "   ›"));
+        gpsPage = new ScrollView(this);
         appsPage = new AppsPage(this);
-        outer.addView(appsPage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        // Tab bar at the bottom
-        View line = new View(this);
-        line.setBackgroundColor(0x33888888);
-        outer.addView(line, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(1)));
+        pages = new View[]{statusPage, page(buildLockPage()), gpsPage, appsPage};
+        for (View page : pages)
+            outer.addView(page, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setBackgroundColor(getColor(R.color.panel));
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+        String[] titles = {"Status", "Lock", "GPS", "Apps"};
+        int[] icons = {R.drawable.nav_status, R.drawable.nav_lock, R.drawable.nav_gps, R.drawable.nav_apps};
+        for (int i = 0; i < nav.length; i++) {
+            int id = PAGE_IDS[i];
+            Button item = nav[i] = new Button(this);
+            item.setText(titles[i]);
+            item.setTextSize(13);
+            item.setCompoundDrawablesWithIntrinsicBounds(0, icons[i], 0, 0);
+            item.setCompoundDrawablePadding(dp(4));
+            item.setOnClickListener(v -> showTab(id));
+            tabs.addView(item, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        }
         outer.addView(tabs);
-        tabGps.setOnClickListener(v -> showTab(4));
-        tabApps.setOnClickListener(v -> showTab(5));
-        tabStatus.setOnClickListener(v -> showTab(0));
-        tabLock.setOnClickListener(v -> showTab(1));
-        tabAds.setOnClickListener(v -> showTab(2));
-        tabLog.setOnClickListener(v -> showTab(3));
         showTab(prefs.getInt("tab2", 0));
 
         Shizuku.addBinderReceivedListenerSticky(binderListener);
         Shizuku.addRequestPermissionResultListener(permListener);
-        prefs.registerOnSharedPreferenceChangeListener(logListener);
+        prefs.registerOnSharedPreferenceChangeListener(stateListener);
+    }
+
+    static int pageIndex(int tab) {
+        int selected = 0;
+        for (int i = 0; i < PAGE_IDS.length; i++)
+            if (PAGE_IDS[i] == tab) selected = i;
+        return selected;
     }
 
     private void showTab(int tab) {
+        int selected = pageIndex(tab);
+        tab = PAGE_IDS[selected];
         prefs.edit().putInt("tab2", tab).apply();
-        statusPage.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
-        lockPage.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
-        adsPage.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
-        logPage.setVisibility(tab == 3 ? View.VISIBLE : View.GONE);
-        gpsPage.setVisibility(tab == 4 ? View.VISIBLE : View.GONE);
-        appsPage.setVisibility(tab == 5 ? View.VISIBLE : View.GONE);
-        if (tab == 5) appsPage.load();
-        Button[] nav = {tabStatus, tabLock, tabAds, tabLog, tabGps, tabApps};
-        for (int i = 0; i < nav.length; i++) {
-            Button item = nav[i];
-            item.setSelected(i == tab);
-            item.setTypeface(i == tab ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            item.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                    i == tab ? 0xff00695c : 0x22888888));
-            item.setTextColor(i == tab ? 0xffffffff : status.getCurrentTextColor());
+        status.setVisibility(tab == 0 ? View.GONE : View.VISIBLE);
+        if (tab == 4 && map == null) {
+            LinearLayout content = buildGpsPage();
+            content.setPadding(pad, dp(8), pad, pad);
+            gpsPage.addView(content);
+            refresh();
         }
-        if (tab == 3) logPage.onShow();
+        if (tab == 5) appsPage.load();
+        for (int i = 0; i < nav.length; i++) {
+            boolean active = i == selected;
+            pages[i].setVisibility(active ? View.VISIBLE : View.GONE);
+            Button item = nav[i];
+            item.setSelected(active);
+            item.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            Ui.surface(item, active ? R.color.highlight : R.color.panel, 8);
+            item.setTextColor(getColor(active ? R.color.accent : R.color.nav_text));
+            item.setCompoundDrawableTintList(item.getTextColors());
+        }
+        syncMap();
         statusPage.refresh();
     }
 
@@ -175,27 +140,36 @@ public class MainActivity extends Activity {
     // ---------- Privacy lock tab ----------
     private LinearLayout buildLockPage() {
         LinearLayout root = column();
-        root.addView(featureSwitch("Enabled (runs in background, starts at boot)", Actions.P_ENABLED));
+        LinearLayout group;
+        root.addView(featureSwitch("Block sensors on lock", Actions.P_ENABLED));
 
-        root.addView(header("Home Wi-Fi networks (SSID)"));
-        root.addView(text("Only acts when you lock the phone while connected to one of these. Checked through Shizuku, so it still works with location off. Leave empty to act on every lock, anywhere."));
-        root.addView(new SsidList(this, prefs, Actions.P_SSID));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Where to apply"));
+        group.addView(text("Leave this list empty to apply on every lock. Add Wi-Fi networks to limit blocking to those places."));
+        group.addView(new SsidList(this, prefs, Actions.P_SSID));
 
-        root.addView(header("What to turn off"));
-        root.addView(check("Location", Actions.P_LOC));
-        root.addView(methodPicker());
-        root.addView(check("Camera access", Actions.P_CAM));
-        root.addView(check("Microphone access", Actions.P_MIC));
-        root.addView(check("Turn them back on when I unlock (only what was turned off on lock)", Actions.P_RESTORE));
-        root.addView(check("Turn the microphone on when a call rings (also on the lock screen), and never turn it off during a call", Actions.P_CALLS));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Sensors and exceptions"));
+        group.addView(check("Location", Actions.P_LOC));
+        group.addView(methodPicker());
+        group.addView(check("Camera access", Actions.P_CAM));
+        group.addView(check("Microphone access", Actions.P_MIC));
+        group.addView(check("On unlock, restore only sensors blocked by Privacy Lock", Actions.P_RESTORE));
+        group.addView(check("Turn the microphone on when a call rings (also on the lock screen), and never turn it off during a call", Actions.P_CALLS));
 
-        root.addView(header("Allowed apps"));
-        root.addView(text("When one of these apps is opened, its toggle is turned back on (e.g. your phone app turns the microphone on, also for an incoming call). It stays on until the next lock at home."));
-        for (int i = 0; i < AllowList.KEYS.length; i++) root.addView(allowButton(i));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Allowed apps"));
+        group.addView(text("When one of these apps is opened, its toggle is turned back on (e.g. your phone app turns the microphone on, also for an incoming call). It stays on until the next lock at home."));
+        for (int i = 0; i < AllowList.KEYS.length; i++) group.addView(allowButton(i));
 
-        root.addView(header("Virtual blocking"));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Virtual blocking"));
         Switch vb = new Switch(this);
-        vb.setText("Master switch");
+        vb.setText("Use virtual blocking");
         vb.setTextSize(16);
         vb.setPadding(0, dp(8), 0, dp(8));
         vb.setChecked(BlockList.enabled(prefs));
@@ -207,16 +181,16 @@ public class MainActivity extends Activity {
         };
         switchListeners.add(vbl);
         prefs.registerOnSharedPreferenceChangeListener(vbl);
-        root.addView(vb);
-        root.addView(text("Pause all rules here. Turning one sensor back on while paused leaves the others off. Add Mic block, Camera block and Location block from Quick Settings → Edit."));
-        for (int i = 0; i < BlockList.KEYS.length; i++) root.addView(sensorCard(i));
+        group.addView(vb);
+        group.addView(text("Pause all rules here. Turning one sensor back on while paused leaves the others off. Add Mic block, Camera block and Location block from Quick Settings → Edit."));
+        for (int i = 0; i < BlockList.KEYS.length; i++) group.addView(sensorCard(i));
         Button popupPermission = new Button(this);
         popupPermission.setAllCaps(false);
         popupPermission.setText("Enable privacy choice popups");
         popupPermission.setOnClickListener(v -> startActivity(new android.content.Intent(
                 android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:" + getPackageName()))));
-        root.addView(popupPermission);
+        group.addView(popupPermission);
         Button clearChoices = new Button(this);
         clearChoices.setAllCaps(false);
         clearChoices.setText("Clear remembered privacy choices");
@@ -228,123 +202,24 @@ public class MainActivity extends Activity {
                     for (String key : prefs.getAll().keySet()) if (key.startsWith("privacy_choice_") || key.startsWith("mic_choice_")) editor.remove(key);
                     editor.apply();
                 }).show());
-        root.addView(clearChoices);
+        group.addView(clearChoices);
 
-        root.addView(text("Allow display over other apps to show privacy choices. Blocking remains active while a choice is pending."));
+        group.addView(text("Allow display over other apps to show privacy choices. Blocking remains active while a choice is pending."));
 
-        root.addView(text("Rules apply to the foreground app. Phone calls keep mic access. Choose Cancel if Android asks to unblock a sensor. For location, grant mock access and choose a point under GPS."));
-        root.addView(button("Restore mic and camera access now", () -> BlockList.releaseAll(getApplicationContext())));
+        group.addView(text("Rules apply to the foreground app. Phone calls keep mic access. Choose Cancel if Android asks to unblock a sensor. For location, grant mock access and choose a point under GPS."));
+        group.addView(button("Restore mic and camera access now", () -> BlockList.releaseAll(getApplicationContext())));
 
-        root.addView(header("Test"));
-        root.addView(button("Turn off now (skips Wi-Fi check)", () -> Actions.lockdown(getApplicationContext(), true)));
-        root.addView(button("Turn all back on now", () -> Actions.restore(getApplicationContext(), false)));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Manual controls"));
+        group.addView(button("Turn off now (skips Wi-Fi check)", () -> Actions.lockdown(getApplicationContext(), true)));
+        group.addView(button("Turn all back on now", () -> Actions.restore(getApplicationContext(), false)));
 
-        root.addView(header("Last run"));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Last run"));
         lockLast = mono();
-        root.addView(lockLast);
-        return root;
-    }
-
-    // ---------- Ad blocking tab ----------
-    private LinearLayout buildAdsPage() {
-        LinearLayout root = column();
-        root.addView(text("Set Android Private DNS automatically when your connection changes. Select NextDNS or a provider directly in each network rule. A manual change stays until the network changes."));
-        root.addView(featureSwitch("Enabled (runs in background, starts at boot)", AdRules.P_ENABLED));
-        root.addView(header("Right now"));
-        adsNow = mono();
-        adsNow.setText("…");
-        root.addView(adsNow);
-
-        root.addView(header("Rules"));
-        root.addView(ruleRow("On mobile data", AdRules.P_MOBILE, AdRules.BLOCK));
-        root.addView(ruleRow("On a listed Wi-Fi", AdRules.P_LISTED, AdRules.ALLOW));
-        root.addView(ruleRow("On any other Wi-Fi", AdRules.P_OTHER, AdRules.BLOCK));
-
-        root.addView(header("Listed Wi-Fi networks"));
-        root.addView(text("For example home or work. Detected through Shizuku, so location can stay off."));
-        root.addView(new SsidList(this, prefs, AdRules.P_SSIDS));
-
-        root.addView(header("ADNS hostname"));
-        root.addView(text("The Private DNS hostname ADNS uses. Turn ADNS on, then tap Copy. Leave empty to reuse whatever hostname is currently saved in Private DNS."));
-        EditText host = new EditText(this);
-        host.setSingleLine();
-        host.setHint("e.g. abc123.dns.nextdns.io");
-        host.setText(prefs.getString(AdRules.P_HOST, ""));
-        host.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(Editable s) { prefs.edit().putString(AdRules.P_HOST, s.toString().trim()).apply(); }
-        });
-        root.addView(host);
-        Button copy = new Button(this);
-        copy.setText("Copy from ADNS (current Private DNS)");
-        copy.setOnClickListener(v -> new Thread(() -> {
-            String h = Shell.waitForBinder(3000) && Shell.hasPermission() ? AdRules.readSystemHost() : null;
-            runOnUiThread(() -> {
-                if (h == null) Toast.makeText(this, "Turn ADNS on first (Private DNS must be set to a hostname)", Toast.LENGTH_LONG).show();
-                else host.setText(h);
-            });
-        }).start());
-        root.addView(copy);
-
-        root.addView(header("DNS provider"));
-        root.addView(text("These providers also appear in the network rule menus. This selector controls the Selected DNS provider rule and manual switch below. Cloudflare DNS does not block ads. OpenDNS is not listed because a compatible Private DNS hostname could not be verified."));
-        Spinner provider = spinnerFor(AdRules.PROVIDERS, AdRules.P_PROVIDER, 0);
-        root.addView(provider);
-        root.addView(text("Selecting a provider saves your choice. Tap Selected DNS below to activate it now, or choose Selected DNS provider in a network rule."));
-
-        root.addView(header("Custom DNS"));
-        root.addView(text("Your own DNS server, used when Custom DNS is selected. A DoH address like https://dns.alremeithi.cloud/dns-query is fine: only the hostname is used. Android's Private DNS talks DNS-over-TLS (port 853) to it, so the server must accept DoT on that hostname."));
-        EditText host2 = new EditText(this);
-        host2.setSingleLine();
-        host2.setHint(AdRules.DEFAULT_HOST2);
-        host2.setText(prefs.getString(AdRules.P_HOST2, AdRules.DEFAULT_HOST2));
-        host2.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(Editable s) { prefs.edit().putString(AdRules.P_HOST2, AdRules.cleanHost(s.toString())).apply(); }
-        });
-        root.addView(host2);
-
-        root.addView(header("Switch now"));
-        root.addView(text("Sticks until the network changes, then the rules take over again."));
-        LinearLayout sw = new LinearLayout(this);
-        String[] names = {"NextDNS", "Selected DNS", "Off"};
-        int[] rules = {AdRules.BLOCK, AdRules.MYDNS, AdRules.ALLOW};
-        for (int i = 0; i < 3; i++) {
-            Button b = new Button(this);
-            b.setText(names[i]);
-            b.setAllCaps(false);
-            b.setMinWidth(0);
-            b.setMinimumWidth(0);
-            b.setPadding(0, b.getPaddingTop(), 0, b.getPaddingBottom());
-            final int r = rules[i];
-            b.setOnClickListener(v -> new Thread(() -> {
-                String out = AdRules.switchNow(getApplicationContext(), r);
-                runOnUiThread(() -> Toast.makeText(this, out.substring(out.indexOf('\n') + 1), Toast.LENGTH_SHORT).show());
-            }).start());
-            sw.addView(b, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        }
-        root.addView(sw);
-
-        root.addView(header("When not blocking, set Private DNS to"));
-        RadioGroup rg = new RadioGroup(this);
-        RadioButton auto = new RadioButton(this);
-        auto.setText("Automatic");
-        RadioButton off = new RadioButton(this);
-        off.setText("Off");
-        rg.addView(auto);
-        rg.addView(off);
-        (prefs.getString(AdRules.P_OFF_MODE, "opportunistic").equals("off") ? off : auto).setChecked(true);
-        rg.setOnCheckedChangeListener((g, id) -> prefs.edit().putString(AdRules.P_OFF_MODE, id == off.getId() ? "off" : "opportunistic").apply());
-        root.addView(rg);
-
-        root.addView(header("Test"));
-        root.addView(button("Apply rules now", () -> AdRules.apply(getApplicationContext(), true)));
-
-        root.addView(header("Last run"));
-        adsLast = mono();
-        root.addView(adsLast);
+        group.addView(lockLast);
         return root;
     }
 
@@ -478,18 +353,72 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildGpsPage() {
         LinearLayout root = column();
-        root.addView(text("Gives apps a fake location instead of your real one. Android's fake location is the same for all apps, so Privacy Lock switches it on or off for whichever app is in front, following your list below. Location itself must be on."));
-        root.addView(featureSwitch("Fake location (runs in background)", FakeLocation.P_ENABLED));
+        LinearLayout group;
+        root.addView(featureSwitch("Use fake location", FakeLocation.P_ENABLED));
+        group = column();
+        Ui.card(root, group);
+        group.addView(text("Keep Android location on. The foreground app decides which location all apps receive."));
         Button grant = new Button(this);
         grant.setText("Grant mock location (via Shizuku)");
         grant.setOnClickListener(v -> new Thread(() -> {
             boolean ok = FakeLocation.grantMock(getApplicationContext()) && AllowList.grantUsageAccess(getApplicationContext());
             runOnUiThread(() -> Toast.makeText(this, ok ? "✓ Privacy Lock is now the mock location app" : "✗ Couldn't grant: is Shizuku running?", Toast.LENGTH_LONG).show());
         }).start());
-        root.addView(grant);
+        group.addView(grant);
 
-        root.addView(header("Fake point"));
-        root.addView(text("Tap the map to move the point. Drag and pinch to move around."));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Location mode"));
+        Spinner mode = spinnerFor(FakeLocation.MODES, FakeLocation.P_MODE, 0);
+        group.addView(mode);
+        TextView hint = text("");
+        group.addView(hint);
+        Button radius = new Button(this);
+        radius.setOnClickListener(v -> editRadius(radius));
+        updateRadius(radius);
+        group.addView(radius);
+        Button timer = new Button(this);
+        timer.setOnClickListener(v -> chooseInterval(timer));
+        updateInterval(timer);
+        group.addView(timer);
+        gpsLive = text("");
+        gpsLive.setTypeface(Typeface.DEFAULT_BOLD);
+        gpsLive.setPadding(0, dp(10), 0, dp(6));
+        group.addView(gpsLive);
+        shuffle = new Button(this);
+        shuffle.setText("Pick another point now");
+        shuffle.setEnabled(false);
+        shuffle.setOnClickListener(v -> startService(new Intent(this, WatchService.class)
+                .setAction(WatchService.SHUFFLE)));
+        group.addView(shuffle);
+
+        group = column();
+        Ui.card(root, group);
+        LinearLayout pointCard = group;
+        TextView pointTitle = header("Fixed point");
+        group.addView(pointTitle);
+        String[] hints = {
+                "Stay at the exact coordinates you choose below.",
+                "Pick a point within the radius of the map pin.",
+                "Pick near one of 40 cities. Consecutive rotations use different cities.",
+                "Pick anywhere on Earth, including oceans."
+        };
+        mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View v, int pos, long id) {
+                if (prefs.getInt(FakeLocation.P_MODE, 0) != pos)
+                    prefs.edit().putInt(FakeLocation.P_MODE, pos).apply();
+                hint.setText(hints[pos]);
+                boolean fixed = pos == LocationPlan.FIXED;
+                boolean nearby = pos == LocationPlan.NEARBY;
+                pointCard.setVisibility(fixed || nearby ? View.VISIBLE : View.GONE);
+                pointTitle.setText(fixed ? "Fixed point" : "Center of the area");
+                radius.setVisibility(nearby ? View.VISIBLE : View.GONE);
+                timer.setVisibility(fixed ? View.GONE : View.VISIBLE);
+                shuffle.setVisibility(fixed ? View.GONE : View.VISIBLE);
+            }
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        group.addView(text("Tap the map to move the point. Drag and pinch to move around."));
         org.osmdroid.config.IConfigurationProvider cfg = org.osmdroid.config.Configuration.getInstance();
         cfg.setUserAgentValue(getPackageName());
         cfg.setOsmdroidBasePath(new java.io.File(getCacheDir(), "osmdroid"));
@@ -514,10 +443,10 @@ public class MainActivity extends Activity {
         }));
         // let the map pan inside the scrolling page
         map.setOnTouchListener((v, ev) -> { v.getParent().requestDisallowInterceptTouchEvent(true); return false; });
-        root.addView(map, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(320)));
+        group.addView(map, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(320)));
         gpsPoint = mono();
         gpsPoint.setText("Point: " + FakeLocation.fmt(lat, lon));
-        root.addView(gpsPoint);
+        group.addView(gpsPoint);
 
         LinearLayout coords = new LinearLayout(this);
         EditText typed = new EditText(this);
@@ -526,10 +455,11 @@ public class MainActivity extends Activity {
         Button go = new Button(this);
         go.setText("Set");
         go.setOnClickListener(v -> {
-            String[] parts = typed.getText().toString().split("[,\\s]+");
+            String[] parts = typed.getText().toString().trim().split("[,\\s]+");
             try {
+                if (parts.length != 2) throw new NumberFormatException();
                 double la = Double.parseDouble(parts[0]), lo = Double.parseDouble(parts[1]);
-                if (Math.abs(la) > 90 || Math.abs(lo) > 180) throw new NumberFormatException();
+                if (!Double.isFinite(la) || !Double.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) throw new NumberFormatException();
                 setFakePoint(la, lo);
                 map.getController().animateTo(new org.osmdroid.util.GeoPoint(la, lo));
             } catch (Exception e) {
@@ -538,29 +468,12 @@ public class MainActivity extends Activity {
         });
         coords.addView(typed, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         coords.addView(go);
-        root.addView(coords);
+        group.addView(coords);
 
-        root.addView(header("Mode"));
-        root.addView(spinnerFor(FakeLocation.MODES, FakeLocation.P_MODE, 0));
-        LinearLayout rad = new LinearLayout(this);
-        rad.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        rad.addView(text("Random radius (km): "));
-        EditText km = new EditText(this);
-        km.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        km.setText(String.valueOf(prefs.getFloat(FakeLocation.P_RADIUS_KM, 5f)));
-        km.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence x, int a, int b, int c) {}
-            public void onTextChanged(CharSequence x, int a, int b, int c) {}
-            public void afterTextChanged(Editable e) {
-                try { prefs.edit().putFloat(FakeLocation.P_RADIUS_KM, Math.max(0.1f, Float.parseFloat(e.toString()))).apply(); } catch (Exception ignored) {}
-            }
-        });
-        rad.addView(km, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        root.addView(rad);
-        root.addView(text("Random picks a new place each time the fake location switches on."));
-
-        root.addView(header("Which apps"));
-        root.addView(spinnerFor(FakeLocation.WHO, FakeLocation.P_WHO, 0));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Which apps"));
+        group.addView(spinnerFor(FakeLocation.WHO, FakeLocation.P_WHO, 0));
         Button apps = new Button(this);
         Runnable label = () -> {
             int n = AllowList.get(prefs, FakeLocation.P_APPS).size();
@@ -568,12 +481,119 @@ public class MainActivity extends Activity {
         };
         label.run();
         apps.setOnClickListener(v -> pickAppsFor("Listed apps (location)", FakeLocation.P_APPS, label));
-        root.addView(apps);
+        group.addView(apps);
 
-        root.addView(header("Now"));
+        group = column();
+        Ui.card(root, group);
+        group.addView(header("Last session event"));
         gpsLast = mono();
-        root.addView(gpsLast);
+        group.addView(gpsLast);
         return root;
+    }
+
+    private TextView gpsLive;
+    private Button shuffle;
+    private final Runnable updateGps = new Runnable() {
+        @Override public void run() {
+            if (!mapActive) return;
+            String point = FakeLocation.current;
+            String status = point == null ? "No mock location active" : point;
+            if (FakeLocation.nextChange > 0 && FakeLocation.delivering) {
+                long left = FakeLocation.nextChange - android.os.SystemClock.elapsedRealtime();
+                status += "\nNext change in " + android.text.format.DateUtils.formatElapsedTime(
+                        Math.max(0, (left + 999) / 1000));
+            }
+            gpsLive.setText(status);
+            shuffle.setEnabled(FakeLocation.delivering);
+            gpsLive.postDelayed(this, 1000);
+        }
+    };
+
+    private void updateRadius(Button button) {
+        button.setText("Radius · " + prefs.getFloat(FakeLocation.P_RADIUS_KM, 5f) + " km");
+    }
+
+    private void editRadius(Button button) {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        input.setText(String.valueOf(prefs.getFloat(FakeLocation.P_RADIUS_KM, 5f)));
+        input.selectAll();
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Radius in kilometers").setView(input)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", null).show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                float km = Float.parseFloat(input.getText().toString().replace(',', '.'));
+                if (!Float.isFinite(km) || km < 0.1f || km > LocationPlan.MAX_RADIUS)
+                    throw new NumberFormatException();
+                prefs.edit().putFloat(FakeLocation.P_RADIUS_KM, km).apply();
+                updateRadius(button);
+                dialog.dismiss();
+            } catch (NumberFormatException e) { input.setError("Enter 0.1 to 20,000 km"); }
+        });
+    }
+
+    private static final String[] TIME_UNITS = {"Seconds", "Minutes", "Hours"};
+
+    private void updateInterval(Button button) {
+        long ms = prefs.getLong(FakeLocation.P_INTERVAL, 0);
+        if (ms < 1000 || ms > LocationPlan.MAX_INTERVAL) {
+            button.setText("Change · Once per session");
+            return;
+        }
+        int unit = ms % 3600000 == 0 ? 2 : ms % 60000 == 0 ? 1 : 0;
+        long amount = ms / LocationPlan.intervalMillis(1, unit);
+        String name = TIME_UNITS[unit].toLowerCase(java.util.Locale.ROOT);
+        button.setText("Change every " + amount + " " + (amount == 1 ? name.substring(0, name.length() - 1) : name));
+    }
+
+    private void saveInterval(Button button, long ms) {
+        prefs.edit().putLong(FakeLocation.P_INTERVAL, ms).apply();
+        updateInterval(button);
+    }
+
+    private void chooseInterval(Button button) {
+        String[] options = {"Once per session", "10 seconds", "30 seconds", "1 minute",
+                "5 minutes", "15 minutes", "1 hour", "6 hours", "Custom…"};
+        long[] seconds = {0, 10, 30, 60, 300, 900, 3600, 21600};
+        new android.app.AlertDialog.Builder(this).setTitle("Change location")
+                .setItems(options, (d, i) -> {
+                    if (i == seconds.length) customInterval(button);
+                    else saveInterval(button, seconds[i] * 1000);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void customInterval(Button button) {
+        LinearLayout form = column();
+        form.setPadding(pad, pad, pad, 0);
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Whole number");
+        Spinner units = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, TIME_UNITS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        units.setAdapter(adapter);
+        long ms = prefs.getLong(FakeLocation.P_INTERVAL, 0);
+        if (ms > 0) {
+            int unit = ms % 3600000 == 0 ? 2 : ms % 60000 == 0 ? 1 : 0;
+            units.setSelection(unit);
+            input.setText(String.valueOf(ms / LocationPlan.intervalMillis(1, unit)));
+            input.selectAll();
+        }
+        form.addView(input);
+        form.addView(units);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Change location every…").setView(form)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", null).show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                long value = Long.parseLong(input.getText().toString());
+                saveInterval(button, LocationPlan.intervalMillis(value, units.getSelectedItemPosition()));
+                dialog.dismiss();
+            } catch (IllegalArgumentException e) {
+                input.setError("Enter a whole interval from 1 second to 365 days");
+            }
+        });
     }
 
     private void setFakePoint(double la, double lo) {
@@ -589,7 +609,8 @@ public class MainActivity extends Activity {
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
-        sp.setSelection(prefs.getInt(key, def));
+        int selected = prefs.getInt(key, def);
+        sp.setSelection(selected >= 0 && selected < items.length ? selected : def);
         sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> pa, View v, int pos, long id) {
                 if (prefs.getInt(key, def) != pos) prefs.edit().putInt(key, pos).apply();
@@ -625,31 +646,6 @@ public class MainActivity extends Activity {
         box.addView(sp);
         box.addView(desc);
         return box;
-    }
-
-    private LinearLayout ruleRow(String label, String key, int def) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        TextView t = text(label);
-        t.setTextSize(15);
-        Spinner sp = new Spinner(this);
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, AdRules.LABELS);
-        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        sp.setAdapter(ad);
-        sp.setSelection(prefs.getInt(key, def));
-        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (prefs.getInt(key, def) == pos) return;
-                prefs.edit().putInt(key, pos).apply();
-                // rule changed: apply it right away if the switch is on
-                if (prefs.getBoolean(AdRules.P_ENABLED, false))
-                    new Thread(() -> AdRules.apply(getApplicationContext(), true)).start();
-            }
-            public void onNothingSelected(AdapterView<?> p) {}
-        });
-        row.addView(t, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-        row.addView(sp);
-        return row;
     }
 
     // ---------- shared ----------
@@ -722,14 +718,27 @@ public class MainActivity extends Activity {
         WatchService.sync(this);
         refresh();
         statusPage.refresh();
-        if (map != null) map.onResume();
-        if (adsNow != null) { adsNow.removeCallbacks(adsNowTick); adsNow.post(adsNowTick); }
+        resumed = true;
+        syncMap();
+    }
+
+    private boolean resumed, mapActive;
+
+    private void syncMap() {
+        boolean visible = resumed && gpsPage.getVisibility() == View.VISIBLE;
+        if (map == null || visible == mapActive) return;
+        mapActive = visible;
+        gpsLive.removeCallbacks(updateGps);
+        if (visible) {
+            map.onResume();
+            updateGps.run();
+        } else map.onPause();
     }
 
     @Override
     protected void onPause() {
-        if (map != null) map.onPause();
-        if (adsNow != null) adsNow.removeCallbacks(adsNowTick);
+        resumed = false;
+        syncMap();
         super.onPause();
     }
 
@@ -737,7 +746,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         Shizuku.removeBinderReceivedListener(binderListener);
         Shizuku.removeRequestPermissionResultListener(permListener);
-        prefs.unregisterOnSharedPreferenceChangeListener(logListener);
+        prefs.unregisterOnSharedPreferenceChangeListener(stateListener);
         for (SharedPreferences.OnSharedPreferenceChangeListener l : switchListeners) prefs.unregisterOnSharedPreferenceChangeListener(l);
         super.onDestroy();
     }
@@ -746,7 +755,9 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setText(label);
         sw.setTextSize(16);
-        sw.setPadding(0, dp(8), 0, dp(8));
+        Ui.surface(sw, R.color.highlight, 16);
+        sw.setTypeface(Typeface.DEFAULT_BOLD);
+        sw.setSwitchPadding(dp(10));
         sw.setChecked(prefs.getBoolean(key, false));
         sw.setOnCheckedChangeListener((v, on) -> {
             if (FakeLocation.P_ENABLED.equals(key) && !on) {
@@ -778,7 +789,7 @@ public class MainActivity extends Activity {
     }
 
     private void askNotifAndBattery() {
-        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2);
         PowerManager pm = getSystemService(PowerManager.class);
         if (!pm.isIgnoringBatteryOptimizations(getPackageName())) {
@@ -790,7 +801,6 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         lockLast.setText(prefs.getString(Actions.P_LAST, "(never)"));
-        adsLast.setText(prefs.getString(AdRules.P_LAST, "(never)"));
         if (gpsLast != null) gpsLast.setText(prefs.getString(FakeLocation.P_LAST, "(not started yet)"));
     }
 
@@ -818,14 +828,16 @@ public class MainActivity extends Activity {
         TextView v = new TextView(this);
         v.setText(t);
         v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setTextColor(getColor(R.color.accent));
         v.setTextSize(19);
-        v.setPadding(0, dp(22), 0, dp(8));
+        v.setPadding(0, 0, 0, dp(8));
         return v;
     }
 
     private CheckBox check(String label, String key) {
         CheckBox cb = new CheckBox(this);
         cb.setText(label);
+        cb.setMinHeight(dp(48));
         cb.setChecked(prefs.getBoolean(key, true));
         cb.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
         return cb;
