@@ -31,7 +31,7 @@ final class Actions {
 
     private static boolean ready(Context c, StringBuilder log) {
         if (!Shell.waitForBinder(6000)) { log.append("✗ Shizuku is not running"); Reminders.shizuku(c); return false; }
-        if (!Shell.hasPermission()) { log.append("✗ Shizuku permission not granted (open Privacy Lock and tap Grant)"); Reminders.shizuku(c); return false; }
+        if (!Shell.hasPermission()) { log.append("✗ Shizuku permission not granted (open Privacy Pilot and tap Grant)"); Reminders.shizuku(c); return false; }
         return true;
     }
 

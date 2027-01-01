@@ -26,7 +26,7 @@ final class Backup {
     }
 
     static String fileName() {
-        return "PrivacyLock-backup-" + new java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US).format(new java.util.Date()) + ".json";
+        return "PrivacyPilot-backup-" + new java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US).format(new java.util.Date()) + ".json";
     }
 
     /** Writes the backup. Returns a short result message. */
@@ -75,7 +75,7 @@ final class Backup {
                 while ((r = in.read(b)) > 0) buf.write(b, 0, r);
             }
             JSONObject root = new JSONObject(buf.toString("UTF-8"));
-            if (!"com.privacylock".equals(root.optString("app"))) return "✗ That file isn't a Privacy Lock backup";
+            if (!"com.privacylock".equals(root.optString("app"))) return "✗ That file isn't a Privacy Pilot backup";
             if (root.optInt("format", -1) != 1) return "✗ Unsupported backup version";
             JSONObject items = root.getJSONObject("settings");
             SharedPreferences p = Actions.prefs(c);

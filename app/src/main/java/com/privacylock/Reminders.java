@@ -23,21 +23,21 @@ final class Reminders {
         Intent open = c.getPackageManager().getLaunchIntentForPackage(running ? c.getPackageName() : StatusPage.SHIZUKU_PKG);
         if (open == null) open = new Intent(c, MainActivity.class);
         post(c, 10, "shizuku",
-                running ? "Privacy Lock isn't allowed to use Shizuku" : "Shizuku isn't running",
-                running ? "Open Privacy Lock → Status → Grant" : "Start Shizuku so Privacy Lock can switch location, camera and mic", open);
+                running ? "Privacy Pilot isn't allowed to use Shizuku" : "Shizuku isn't running",
+                running ? "Open Privacy Pilot → Status → Grant" : "Start Shizuku so Privacy Pilot can switch location, camera and mic", open);
     }
 
     /** Allowed apps set up but no usage access. */
     static void usageAccess(Context c) {
         post(c, 12, "usage", "Allowed apps can't work yet",
-                "Privacy Lock needs usage access to see which app is open. Tap to open Privacy Lock → Status → Grant.",
+                "Privacy Pilot needs usage access to see which app is open. Tap to open Privacy Pilot → Status → Grant.",
                 new Intent(c, MainActivity.class));
     }
 
     /** Battery optimization on while a feature runs in the background. */
     static void batteryIfNeeded(Context c) {
         if (c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName())) return;
-        post(c, 13, "battery", "Set Privacy Lock's battery to Unrestricted",
+        post(c, 13, "battery", "Set Privacy Pilot's battery to Unrestricted",
                 "Otherwise Android may stop it and sensor rules get missed. Tap → Battery → Unrestricted.", appSettings(c));
     }
 

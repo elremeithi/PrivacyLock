@@ -101,7 +101,7 @@ final class StatusPage extends ScrollView {
         boolean running = Shell.waitForBinder(1500);
         boolean perm = running && Shell.hasPermission();
         if (!shizukuInstalled && !running) {
-            out.add(new Check(Level.MISSING, "Shizuku app", "Not installed. Install Shizuku to let Privacy Lock manage your sensors.",
+            out.add(new Check(Level.MISSING, "Shizuku app", "Not installed. Install Shizuku to let Privacy Pilot manage your sensors.",
                     "Open download page", () -> open("https://github.com/RikkaApps/Shizuku/releases")));
         } else {
             out.add(new Check(Level.OK, "Shizuku app", "Installed", null, null));
@@ -112,8 +112,8 @@ final class StatusPage extends ScrollView {
                     : new Check(Level.MISSING, "Shizuku service", "Not running. Open Shizuku and start it (Wireless debugging). After a reboot it has to be started again unless you use its auto-start.",
                     "Open Shizuku", () -> launch(SHIZUKU_PKG)));
             if (running) out.add(perm
-                    ? new Check(Level.OK, "Shizuku permission", "Granted to Privacy Lock", null, null)
-                    : new Check(Level.MISSING, "Shizuku permission", "Privacy Lock isn't allowed to use Shizuku yet.",
+                    ? new Check(Level.OK, "Shizuku permission", "Granted to Privacy Pilot", null, null)
+                    : new Check(Level.MISSING, "Shizuku permission", "Privacy Pilot isn't allowed to use Shizuku yet.",
                     "Grant", () -> { Shizuku.requestPermission(1); }));
         }
 
@@ -124,7 +124,7 @@ final class StatusPage extends ScrollView {
                 : new Check(Level.OPTIONAL, "Notifications", "Off. The background service still runs, but its notification is hidden and Android is more likely to stop it.",
                 "Allow", () -> act.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2)));
         boolean battery = act.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(act.getPackageName());
-        out.add(battery ? new Check(Level.OK, "Battery: unrestricted", "Android won't put Privacy Lock to sleep", null, null)
+        out.add(battery ? new Check(Level.OK, "Battery: unrestricted", "Android won't put Privacy Pilot to sleep", null, null)
                 : new Check(anyOn ? Level.MISSING : Level.OPTIONAL, "Battery: unrestricted",
                 "Optimized. Android may stop the background service, so sensor rules may stop working.",
                 "Allow", () -> { try { act.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + act.getPackageName()))); } catch (Exception ignored) {} }));

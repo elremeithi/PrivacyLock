@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
         group.addView(methodPicker());
         group.addView(check("Camera access", Actions.P_CAM));
         group.addView(check("Microphone access", Actions.P_MIC));
-        group.addView(check("On unlock, restore only sensors blocked by Privacy Lock", Actions.P_RESTORE));
+        group.addView(check("On unlock, restore only sensors blocked by Privacy Pilot", Actions.P_RESTORE));
         group.addView(check("Turn the microphone on when a call rings (also on the lock screen), and never turn it off during a call", Actions.P_CALLS));
 
         group = column();
@@ -362,7 +362,7 @@ public class MainActivity extends Activity {
         grant.setText("Grant mock location (via Shizuku)");
         grant.setOnClickListener(v -> new Thread(() -> {
             boolean ok = FakeLocation.grantMock(getApplicationContext()) && AllowList.grantUsageAccess(getApplicationContext());
-            runOnUiThread(() -> Toast.makeText(this, ok ? "✓ Privacy Lock is now the mock location app" : "✗ Couldn't grant: is Shizuku running?", Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> Toast.makeText(this, ok ? "✓ Privacy Pilot is now the mock location app" : "✗ Couldn't grant: is Shizuku running?", Toast.LENGTH_LONG).show());
         }).start());
         group.addView(grant);
 

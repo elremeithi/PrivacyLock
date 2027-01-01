@@ -18,7 +18,7 @@ import java.util.Random;
  * switching it on/off depending on which app is in front:
  *  - "Everyone fake except listed apps": listed apps in front → real location, otherwise fake.
  *  - "Only listed apps get fake": listed apps in front → fake, otherwise real.
- * Privacy Lock becomes the mock location app through Shizuku (same as Developer options → Select mock location app).
+ * Privacy Pilot becomes the mock location app through Shizuku (same as Developer options → Select mock location app).
  */
 final class FakeLocation {
     static final String P_ENABLED = "fake_enabled";
@@ -47,7 +47,7 @@ final class FakeLocation {
 
     private SharedPreferences prefs() { return Actions.prefs(ctx); }
 
-    /** Lets Privacy Lock act as the mock location app (through Shizuku). Blocking. */
+    /** Lets Privacy Pilot act as the mock location app (through Shizuku). Blocking. */
     static boolean grantMock(Context c) {
         if (!Shell.waitForBinder(3000) || !Shell.hasPermission()) return false;
         Shell.run("appops set " + c.getPackageName() + " android:mock_location allow");

@@ -18,7 +18,7 @@ import android.os.Looper;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Foreground service: screen lock/unlock (Privacy Lock) and foreground sensor rules. */
+/** Foreground service: screen lock/unlock (Privacy Pilot) and foreground sensor rules. */
 public class WatchService extends Service {
     private static final String CH = "watch";
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
@@ -181,7 +181,7 @@ public class WatchService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_stat_shield)
-                .setContentTitle("Privacy Lock is active")
+                .setContentTitle("Privacy Pilot is active")
                 .setContentText("Monitoring lock and sensor rules")
                 .setContentIntent(open)
                 .setOngoing(true)

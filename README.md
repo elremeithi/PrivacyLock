@@ -1,4 +1,4 @@
-# Privacy Lock
+# Privacy Pilot
 
 Android 12+ privacy controls for GrapheneOS and other phones using **[Shizuku](https://shizuku.rikka.app/)**: no root, no device owner.
 
@@ -22,7 +22,7 @@ Private DNS and existing connection history are left unchanged. Backups skip for
 ## Requirements
 
 - Android 12+ (minSdk 31, targetSdk 35)
-- Shizuku running, with permission granted to Privacy Lock
+- Shizuku running, with permission granted to Privacy Pilot
 - Optional:
   - On GrapheneOS, the **Network** permission for map tiles
 
